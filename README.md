@@ -4,9 +4,10 @@ GitHub Pages で配信するスマホ用スパイゲームです。端末間の�
 
 ## Firebase の設定
 
-1. プロジェクト `linq-3d3cc` に登録したウェブアプリの Firebase SDK 構成を `firebase-config.js` に設定します。サービスアカウントキーは不要です。
-2. Firebase Authentication のログイン方法で「匿名」を有効にします。プレイヤーがログイン操作をする必要はありません。
-3. Realtime Database の「ルール」に `database.rules.json` の内容を貼り付けて公開します。または、プロジェクトへの権限がある Firebase CLI から `firebase deploy --only database --project linq-3d3cc` を実行します。
+`firebase-config.js` はプロジェクト `linq-3d3cc` に接続する設定です。
+
+1. Firebase Authentication のログイン方法で「匿名」を有効にします。プレイヤーがログイン操作をする必要はありません。
+2. Realtime Database の「ルール」に `database.rules.json` の内容を貼り付けて公開します。または、プロジェクトへの権限がある Firebase CLI から `firebase deploy --only database --project linq-3d3cc` を実行します。
 
 ## ルームの動作
 
