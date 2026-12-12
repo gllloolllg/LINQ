@@ -1,0 +1,55 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rooms": {
+      "$host": {
+        "$code": {
+          "public": {
+            ".read": "auth != null && $code.matches(/^[0-9]{6}$/)",
+            "opened": {
+              ".write": "auth != null && auth.uid !== $host && $code.matches(/^[0-9]{6}$/) && newData.val() === true"
+            },
+            "locked": {
+              ".write": "auth != null && auth.uid === $host && $code.matches(/^[0-9]{6}$/) && data.parent().child('opened').val() === true && newData.val() === true"
+            },
+            "players": {
+              "$uid": {
+                ".write": "auth != null && auth.uid === $uid && $code.matches(/^[0-9]{6}$/) && data.parent().parent().child('opened').val() === true && data.parent().parent().child('locked').val() !== true && newData.exists()",
+                ".validate": "newData.hasChildren(['name','joinedAt'])",
+                "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 16" },
+                "joinedAt": { ".validate": "newData.isNumber() && (data.exists() ? newData.val() === data.val() : newData.val() === now)" },
+                "$other": { ".validate": false }
+              }
+            },
+            "state": {
+              ".write": "auth != null && auth.uid === $host && $code.matches(/^[0-9]{6}$/) && data.parent().child('opened').val() === true && data.parent().child('locked').val() === true && data.parent().child('players').child($host).exists() && newData.exists()",
+              ".validate": "newData.hasChildren(['phase','round','revealAt','genre'])",
+              "phase": { ".validate": "newData.val() === 'play' || newData.val() === 'result' || newData.val() === 'score' || newData.val() === 'ended'" },
+              "round": { ".validate": "newData.isString()" },
+              "revealAt": { ".validate": "newData.isNumber()" },
+              "genre": { ".validate": "newData.isString()" },
+              "$other": { ".validate": false }
+            },
+            "scores": {
+              "$uid": {
+                ".write": "auth != null && auth.uid === $host && $code.matches(/^[0-9]{6}$/) && data.parent().parent().child('state/phase').val() === 'score' && data.parent().parent().child('players').child($uid).exists() && newData.isNumber() && newData.val() === (data.exists() ? data.val() : 0) + 1"
+              }
+            }
+          },
+          "hands": {
+            "$uid": {
+              ".read": "auth != null && auth.uid === $uid && $code.matches(/^[0-9]{6}$/)",
+              ".write": "auth != null && auth.uid === $host && $code.matches(/^[0-9]{6}$/) && root.child('rooms').child($host).child($code).child('public/players').child($uid).exists() && newData.exists()",
+              ".validate": "newData.hasChildren(['round']) && !(newData.child('topic').exists() && newData.child('hint').exists())",
+              "round": { ".validate": "newData.isString()" },
+              "topic": { ".validate": "newData.isString() && newData.val().length > 0" },
+              "hint": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 16" },
+              "$other": { ".validate": false }
+            }
+          }
+        }
+      }
+    }
+  }
+}

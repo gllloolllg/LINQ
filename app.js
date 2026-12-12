@@ -8,8 +8,48 @@ const stored = (key, create) => {
 };
 const randomCode = () => String(100000 + crypto.getRandomValues(new Uint32Array(1))[0] % 900000);
 const code = guest ? url.searchParams.get('join') : stored('spy-code',randomCode);
-const key = 'spy-room-' + code;
-const id = stored(key + (guest ? '-guest' : '-host'), token);
+const hostId = guest ? url.searchParams.get('host') : null;
+const validInvite = !guest || (/^\d{6}$/.test(code) && /^[a-zA-Z0-9_-]{1,128}$/.test(hostId || ''));
+let id, store, hand;
+let publicRoom = {};
+let connecting = false;
+let hostJoining = false;
+let error = '';
+function connectionError(cause) {
+  console.error(cause);
+  error = '接続できませんでした';
+  render();
+}
+async function connect() {
+  if (connecting || store) return;
+  connecting = true;
+  error = '';
+  render();
+  try {
+    store = await connectRoom(firebaseConfig,hostId,code,(room,privateHand) => {
+      publicRoom = room;
+      hand = privateHand;
+      syncLobby();
+      render();
+    },connectionError);
+    id = store.id;
+    if (guest) await store.open();
+    else sessionStorage.setItem('linq-listening',code);
+    syncLobby();
+  } catch (cause) {
+    store = undefined;
+    connectionError(cause);
+  } finally {
+    connecting = false;
+    render();
+  }
+}
+function syncLobby() {
+  if (!guest && store && publicRoom.opened && !publicRoom.players?.[id] && !hostJoining) {
+    hostJoining = true;
+    store.join(hostName()).catch(connectionError).finally(() => { hostJoining = false; });
+  }
+}
 const hostName = () => sessionStorage.getItem('spy-name') || 'ホスト';
 const normalMessage = 'スパイではありません';
 const palette = ['#d0ff35','#ff78c8','#63f9ff','#ffab5c','#bd9cff','#52ffad','#ff7585','#fff45c'];
@@ -38,17 +78,14 @@ const paths = {
 };
 const icon = name => '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + paths[name] + '"/></svg>';
 const escape = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const share = new URL(location.href);
-share.search = '';
-share.hash = '';
-share.searchParams.set('join', code);
 const player = (id, name) => ({id, name, score:0});
-const read = () => JSON.parse(localStorage.getItem(key) || 'null');
-const currentHost = room => !guest && (!room?.host || room.host === id);
-const write = room => {
-  localStorage.setItem(key, JSON.stringify(room));
-  render();
-};
+function read(snapshot = publicRoom) {
+  const owner = guest ? hostId : id;
+  const players = Object.entries(snapshot.players || {})
+    .sort(([a,first],[b,second]) => a === owner ? -1 : b === owner ? 1 : first.joinedAt - second.joinedAt || a.localeCompare(b))
+    .map(([uid,p]) => ({id:uid,name:p.name,host:uid === owner,score:snapshot.scores?.[uid] || 0}));
+  return {phase:'lobby',...snapshot.state,players};
+}
 const action = (label, onClick, options = {}) => {
   const button = document.createElement('button');
   button.className = options.className || 'action';
@@ -58,9 +95,20 @@ const action = (label, onClick, options = {}) => {
   button.onclick = onClick;
   return button;
 };
-function draw() {
-  const room = read();
-  if (!currentHost(room) || room?.players.length < 2 || !room) return;
+let drawing = false;
+async function draw() {
+  if (guest || !store || drawing || !publicRoom.players?.[id] || read().players.length < 2) return;
+  drawing = true;
+  try {
+    const latest = await store.lock();
+    await publishRound(read(latest));
+  } catch (cause) {
+    connectionError(cause);
+  } finally {
+    drawing = false;
+  }
+}
+function publishRound(room) {
   const pool = room.players.map(p => p.id);
   const spies = Array.from({length:2}, () => pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
   if (room.players.length >= 7) {
@@ -69,12 +117,18 @@ function draw() {
       [pool[index],pool[other]] = [pool[other],pool[index]];
     }
   }
-  const hintOrder = room.players.length >= 7 ? pool : [];
-  write({...room, spies, hintOrder, ...chooseTopic(room.genre), phase:'play', revealAt:Date.now()+1250});
+  const {genre,topic} = chooseTopic(room.genre);
+  const round = token();
+  const names = new Map(room.players.map(p => [p.id,p.name]));
+  const hands = Object.fromEntries(spies.map(uid => [uid,{round,topic}]));
+  for (const [index,uid] of pool.entries()) {
+    hands[uid] = {round};
+    if (room.players.length >= 7) hands[uid].hint = names.get(pool[(index + 1) % pool.length]);
+  }
+  return store.draw({phase:'play',round,genre,revealAt:store.now()+1250},hands);
 }
 function phase(name) {
-  const room = read();
-  if (room && currentHost(room)) write({...room, phase:name});
+  if (!guest && store) store.phase(name).catch(connectionError);
 }
 function confirmResult() {
   const dialog = document.createElement('dialog');
@@ -136,14 +190,8 @@ function list(players, scoring, host) {
       input.onchange = () => {
         const name = input.value.trim() || 'ホスト';
         sessionStorage.setItem('spy-name',name);
-        const latest = read();
-        const me = latest?.players.find(p => p.id === id);
-        if (me) {
-          me.name = name;
-          write(latest);
-        } else {
-          input.value = name;
-        }
+        if (publicRoom.players?.[id]) store.rename(name).catch(connectionError);
+        else input.value = name;
       };
       name.className = 'host-editor';
       name.innerHTML = icon('edit');
@@ -153,22 +201,13 @@ function list(players, scoring, host) {
     if (scoring && host) {
       row.setAttribute('aria-label', p.name + 'に1点加算（現在' + p.score + '点）');
       row.onclick = () => {
-        const room = read();
-        const target = room?.players.find(item => item.id === p.id);
-        if (target && currentHost(room) && room.phase === 'score') {
-          target.score++;
-          write(room);
-          app.querySelectorAll('button.row')[[...ul.children].indexOf(li)]?.focus({preventScroll:true});
-        }
+        if (store && read().phase === 'score') store.score(p.id).catch(connectionError);
       };
     }
     li.append(row);
     ul.append(li);
   }
   return ul;
-}
-if (guest && /^\d{6}$/.test(code) && !read()) {
-  localStorage.setItem(key, JSON.stringify({phase:'lobby', players:[]}));
 }
 let draftName = '';
 let drawTimer, release = () => {};
@@ -177,15 +216,34 @@ function render() {
   release();
   app.replaceChildren();
   const room = read();
-  const host = currentHost(room);
+  const host = !guest;
   const self = room?.players.find(p => p.id === id);
+  if (!validInvite) {
+    app.innerHTML = '<div class="center" role="status">参加リンクが無効です</div>';
+    return;
+  }
+  if (error) {
+    const status = document.createElement('div');
+    status.className = 'connection-status';
+    status.setAttribute('role','status');
+    status.textContent = error;
+    app.append(status);
+  }
   if (guest && !self) {
     const form = document.createElement('form');
     form.className = 'center';
     form.innerHTML = '<div class="room" style="justify-content:center">' + escape(code) + '</div><input class="field" name="name" placeholder="プレイヤー名" aria-label="プレイヤー名" maxlength="16" required><button class="action">参加</button>';
     form.elements.name.value = draftName;
     form.elements.name.oninput = e => { draftName = e.target.value; };
-    if (room && room.phase !== 'lobby') {
+    const submit = form.querySelector('button');
+    submit.disabled = !store || connecting;
+    if (error && !store) {
+      submit.type = 'button';
+      submit.textContent = '再接続';
+      submit.disabled = false;
+      submit.onclick = connect;
+    }
+    if (publicRoom.locked || room.phase !== 'lobby') {
       form.querySelector('input').disabled = true;
       form.querySelector('button').disabled = true;
       form.querySelector('button').textContent = 'ゲーム中';
@@ -193,42 +251,42 @@ function render() {
     form.onsubmit = e => {
       e.preventDefault();
       const name = form.elements.name.value.trim();
-      const latest = read();
-      if (!name || (latest && latest.phase !== 'lobby')) return;
-      const joined = latest || {phase:'lobby', players:[]};
-      if (!joined.players.some(p => p.id === id)) joined.players.push(player(id,name));
-      draftName = '';
-      write(joined);
+      if (!name || !store || connecting || publicRoom.locked || read().phase !== 'lobby') return;
+      submit.disabled = true;
+      store.join(name).catch(connectionError);
     };
     app.append(form);
     return;
   }
   const owner = {...player(id,hostName()), host:true};
-  if (host && room && !room.host) {
-    write({...room, host:id, players:[owner,...room.players]});
-    return;
-  }
-  const players = room?.players || [owner];
+  const players = host && !self ? [owner,...room.players] : room.players;
   app.style.setProperty('--view-color',playerColor(self || owner,players));
   const bottom = document.createElement('div');
   bottom.className = 'bottom';
   const top = document.createElement('div');
   top.className = 'top';
-  if (!room || room.phase === 'lobby') {
+  if (room.phase === 'lobby') {
     if (host) {
       top.append(scoreRulesButton());
       app.append(top);
-      const qr = qrcode(0,'M');
-      qr.addData(share.href);
-      qr.make();
-      const invite = document.createElement('a');
-      invite.className = 'invite';
-      invite.href = share.href;
-      invite.target = '_blank';
-      invite.rel = 'noopener';
-      invite.setAttribute('aria-label','参加用QRコード');
-      invite.innerHTML = qr.createSvgTag(4,20).replace('<svg ','<svg aria-hidden="true" ');
-      app.append(invite);
+      if (store) {
+        const share = new URL(location.pathname,location.origin);
+        share.searchParams.set('join',code);
+        share.searchParams.set('host',id);
+        const qr = qrcode(0,'M');
+        qr.addData(share.href);
+        qr.make();
+        const invite = document.createElement('a');
+        invite.className = 'invite';
+        invite.href = share.href;
+        invite.target = '_blank';
+        invite.rel = 'noopener';
+        invite.setAttribute('aria-label','参加用QRコード');
+        invite.innerHTML = qr.createSvgTag(4,20).replace('<svg ','<svg aria-hidden="true" ');
+        app.append(invite);
+      } else {
+        app.append(action(connecting ? '接続中' : 'QRコード',connect,{disabled:connecting}));
+      }
     } else {
       top.innerHTML = '<span class="guest-name">' + escape(self?.name || '') + '</span><span class="room">' + escape(code) + '</span>';
       app.append(top);
@@ -237,14 +295,15 @@ function render() {
     roster.innerHTML = '<div class="label"><span>参加者</span><span>' + players.length + '人</span></div>';
     roster.append(list(players,false,host));
     app.append(roster);
-    if (host) bottom.append(action('スタート',draw,{icon:'play',disabled:players.length<2}));
+    if (host) bottom.append(action('スタート',draw,{icon:'play',disabled:!self || players.length<2}));
   } else if (room.phase === 'play') {
-    const remaining = room.revealAt - Date.now();
+    const remaining = room.revealAt - store.now();
     if (remaining > 0) {
       app.innerHTML = '<div class="center" role="status" aria-label="抽選中"><div class="draw"><i></i><i></i><i></i></div></div>';
       drawTimer = setTimeout(render, remaining);
       return;
     }
+    if (hand?.round !== room.round) return;
     if (host) {
       top.append(action('再抽選',draw,{icon:'shuffle',iconOnly:true,className:'icon'}), action('結果発表',confirmResult,{icon:'flag',iconOnly:true,className:'icon'}));
       app.append(top);
@@ -261,20 +320,14 @@ function render() {
       active = source;
       bubble.classList.add('open');
       timer = setTimeout(() => {
-        if (room.spies.includes(id)) showTopic(bubble,room.topic);
+        if (hand.topic) showTopic(bubble,hand.topic);
         else {
           bubble.textContent = normalMessage;
-          const order = room.hintOrder || [];
-          const index = order.indexOf(id);
-          if (room.players.length >= 7 && index >= 0) {
-            const nextId = order[(index + 1) % order.length];
-            const teammate = room.players.find(p => p.id === nextId);
-            if (teammate) {
-              const hint = document.createElement('span');
-              hint.className = 'investigator-hint';
-              hint.textContent = teammate.name + 'はスパイではない';
-              bubble.append(hint);
-            }
+          if (hand.hint) {
+            const hint = document.createElement('span');
+            hint.className = 'investigator-hint';
+            hint.textContent = hand.hint + 'はスパイではない';
+            bubble.append(hint);
           }
         }
         bubble.classList.add('ready');
@@ -302,10 +355,10 @@ function render() {
     hold.onblur = () => release();
     bottom.append(hold);
   } else if (room.phase === 'result') {
-    if (room.spies.includes(id)) {
+    if (hand?.round === room.round && hand.topic) {
       const bubble = document.createElement('div');
       bubble.className = 'bubble result';
-      showTopic(bubble,room.topic);
+      showTopic(bubble,hand.topic);
       app.append(bubble);
     }
     if (host) bottom.append(action('得点へ',()=>phase('score')));
@@ -331,7 +384,7 @@ function render() {
   }
   if (bottom.childElementCount) app.append(bottom);
 }
-window.addEventListener('storage', e => { if (e.key === key) render(); });
 window.addEventListener('blur', () => release());
 document.addEventListener('visibilitychange', () => { if(document.hidden) release(); });
 render();
+if (validInvite && (guest || sessionStorage.getItem('linq-listening') === code)) connect();
