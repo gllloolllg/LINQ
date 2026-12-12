@@ -58,7 +58,7 @@ button.row:active{background:#302440}
 .action,.field,.result-dialog{
   clip-path:polygon(12px 9px,calc(100% - 6px) 0,100% calc(100% - 12px),0 100%);
 }
-.row,.guest-name,.room,.icon,.demo-toolbar select{
+.row,.guest-name,.room,.icon{
   clip-path:polygon(0 6px,calc(100% - 9px) 0,100% 100%,9px calc(100% - 9px));
 }
 .list li:nth-child(even) .row,.action.secondary{

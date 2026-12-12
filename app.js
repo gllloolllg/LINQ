@@ -135,7 +135,7 @@ function list(players, scoring, host) {
       };
       input.onchange = () => {
         const name = input.value.trim() || 'ホスト';
-        if (!demo) sessionStorage.setItem('spy-name',name);
+        sessionStorage.setItem('spy-name',name);
         const latest = read();
         const me = latest?.players.find(p => p.id === id);
         if (me) {
