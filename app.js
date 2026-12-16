@@ -308,31 +308,36 @@ function render() {
       top.append(action('再抽選',draw,{icon:'shuffle',iconOnly:true,className:'icon'}), action('結果発表',confirmResult,{icon:'flag',iconOnly:true,className:'icon'}));
       app.append(top);
     }
+    const topic = hand.topic;
     const bubble = document.createElement('div');
     bubble.className = 'bubble secret';
+    bubble.classList.toggle('instant',Boolean(topic));
     bubble.setAttribute('aria-hidden','true');
 
     app.append(bubble);
     const hold = action('お題を見る',null,{className:'action hold',icon:'eye',iconOnly:true});
     let timer, active = null;
+    const reveal = () => {
+      if (topic) {
+        showTopic(bubble,topic);
+      } else {
+        bubble.textContent = normalMessage;
+        if (hand.hint) {
+          const hint = document.createElement('span');
+          hint.className = 'investigator-hint';
+          hint.textContent = hand.hint + 'はスパイではない';
+          bubble.append(hint);
+        }
+      }
+      bubble.classList.add('ready');
+      bubble.setAttribute('aria-hidden','false');
+    };
     const start = source => {
       if (active !== null) return;
       active = source;
       bubble.classList.add('open');
-      timer = setTimeout(() => {
-        if (hand.topic) showTopic(bubble,hand.topic);
-        else {
-          bubble.textContent = normalMessage;
-          if (hand.hint) {
-            const hint = document.createElement('span');
-            hint.className = 'investigator-hint';
-            hint.textContent = hand.hint + 'はスパイではない';
-            bubble.append(hint);
-          }
-        }
-        bubble.classList.add('ready');
-        bubble.setAttribute('aria-hidden','false');
-      },500);
+      if (topic) reveal();
+      else timer = setTimeout(reveal,500);
     };
     release = () => {
       clearTimeout(timer);

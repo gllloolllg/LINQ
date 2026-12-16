@@ -39,6 +39,7 @@ button.row:active{background:#302440}
 .bubble::after{left:calc(50% - 15px);bottom:-15px;width:32px;height:25px;clip-path:polygon(0 6px,100% 0,38% 100%)}
 .secret{visibility:hidden;transform:scale(.06);opacity:0;transition:transform .19s,opacity .19s,visibility 0s .19s}
 .secret.open{visibility:visible;transform:scale(1);opacity:1;transition:transform .5s cubic-bezier(.19,.75,.23,1),opacity .32s}
+.secret.instant{transition:none}
 .secret span{visibility:hidden}.secret.ready span{visibility:visible}
 .result{animation:pop .42s both}
 @keyframes pop{from{opacity:0;transform:scale(.3)}to{opacity:1;transform:scale(1)}}

@@ -1,5 +1,5 @@
 const cachePrefix = 'linq-shell-';
-const cacheName = cachePrefix + '2';
+const cacheName = cachePrefix + '3';
 const home = new URL('./', self.location.href).href;
 const shell = [
   './', 'index.html', 'style.css', 'qrcode.js', 'topics.js', 'firebase-config.js',
